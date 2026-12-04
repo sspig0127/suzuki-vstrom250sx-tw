@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# pre-commit hook：commit 前掃描暫存區的金鑰
+# 有 gitleaks 就用 gitleaks；未安裝時退回簡易正則掃描
+#
+# 啟用（每台裝置執行一次）：git config core.hooksPath .githooks
+# 跳過（確認是誤報時）：git commit --no-verify
+
+if command -v gitleaks >/dev/null 2>&1; then
+  # --redact：掃到時不把金鑰原文印到終端機
+  if ! gitleaks git --pre-commit --staged --redact --no-banner -v; then
+    echo "❌ gitleaks 在暫存區發現疑似金鑰，commit 已中止"
+    echo "   真金鑰：移除後改用佔位字，並到該服務撤銷"
+    echo "   誤報：在該行加上 gitleaks:allow 註解，或把 fingerprint 加進 .gitleaksignore"
+    exit 1
+  fi
+else
+  echo "⚠️  未安裝 gitleaks，改用簡易正則掃描（安裝：https://github.com/gitleaks/gitleaks）"
+  SECRET_RE='AIza[0-9A-Za-z_-]{35}|gh[pousr]_[0-9A-Za-z]{36}|github_pat_[0-9A-Za-z_]{20,}|sk-(ant-|proj-)?[0-9A-Za-z_-]{20,}|ops_[0-9A-Za-z_-]{50,}|PRIVATE KEY-----'
+  # 只看新增的行；只輸出檔名，不印出符合的內容
+  HITS=$(git diff --cached -U0 --diff-filter=ACM | grep -E '^\+\+\+ b/|^\+' \
+    | awk -v re="$SECRET_RE" '/^\+\+\+ b\//{f=substr($0,7);next} $0 ~ re {print f}' | sort -u)
+  if [[ -n "$HITS" ]]; then
+    echo "❌ 暫存區疑似含金鑰的檔案："
+    echo "$HITS" | sed 's/^/   /'
+    exit 1
+  fi
+fi
